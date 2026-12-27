@@ -1,4 +1,4 @@
-// Derived from Go which is licensed as follows:
+// Derived from Go 1.27.5 which is licensed as follows:
 //
 // Copyright (c) 2009 The Go Authors. All rights reserved.
 //
@@ -35,16 +35,21 @@ package base64le
 import (
 	"encoding/binary"
 	"io"
+	"slices"
 	"strconv"
 )
+
+/*
+ * Encodings
+ */
 
 // An Encoding is a radix 64 encoding/decoding scheme, defined by a
 // 64-character alphabet and operating on bytes in a little-endian mode.
 // The most common encoding is the "base64" encoding defined in RFC 4648
 // and used in MIME (RFC 2045) and PEM (RFC 1421).
 type Encoding struct {
-	encode    [64]byte
-	decodeMap [256]byte
+	encode    [64]byte   // mapping of symbol index to symbol byte value
+	decodeMap [256]uint8 // mapping of symbol byte value to symbol index
 	padChar   rune
 	strict    bool
 }
@@ -54,50 +59,73 @@ const (
 	NoPadding  rune = -1  // No padding
 )
 
+const (
+	decodeMapInitialize = "" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff"
+	invalidIndex = '\xff'
+)
+
 // NewEncoding returns a new padded Encoding defined by the given alphabet,
-// which must be a 64-byte string that does not contain the padding character
-// or CR / LF ('\r', '\n').
+// which must be a 64-byte string that contains unique byte values and
+// does not contain the padding character or CR / LF ('\r', '\n').
+// The alphabet is treated as a sequence of byte values
+// without any special treatment for multi-byte UTF-8.
 // The resulting Encoding uses the default padding character ('='),
-// which may be changed or disabled via WithPadding.
+// which may be changed or disabled via [Encoding.WithPadding].
 func NewEncoding(encoder string) *Encoding {
 	if len(encoder) != 64 {
 		panic("encoding alphabet is not 64-bytes long")
-	}
-	for i := 0; i < len(encoder); i++ {
-		if encoder[i] == '\n' || encoder[i] == '\r' {
-			panic("encoding alphabet contains newline character")
-		}
 	}
 
 	e := new(Encoding)
 	e.padChar = StdPadding
 	copy(e.encode[:], encoder)
+	copy(e.decodeMap[:], decodeMapInitialize)
 
-	for i := 0; i < len(e.decodeMap); i++ {
-		e.decodeMap[i] = 0xFF
-	}
 	for i := 0; i < len(encoder); i++ {
-		e.decodeMap[encoder[i]] = byte(i)
+		// Note: While we document that the alphabet cannot contain
+		// the padding character, we do not enforce it since we do not know
+		// if the caller intends to switch the padding from StdPadding later.
+		switch {
+		case encoder[i] == '\n' || encoder[i] == '\r':
+			panic("encoding alphabet contains newline character")
+		case e.decodeMap[encoder[i]] != invalidIndex:
+			panic("encoding alphabet includes duplicate symbols")
+		}
+		e.decodeMap[encoder[i]] = uint8(i)
 	}
 	return e
 }
 
 // WithPadding creates a new encoding identical to enc except
-// with a specified padding character, or NoPadding to disable padding.
-// The padding character must not be '\r' or '\n', must not
-// be contained in the encoding's alphabet and must be a rune equal or
-// below '\xff'.
+// with a specified padding character, or [NoPadding] to disable padding.
+// The padding character must not be '\r' or '\n',
+// must not be contained in the encoding's alphabet,
+// must not be negative, and must be a rune equal or below '\xff'.
+// Padding characters above '\x7f' are encoded as their exact byte value
+// rather than using the UTF-8 representation of the codepoint.
 func (enc Encoding) WithPadding(padding rune) *Encoding {
-	if padding == '\r' || padding == '\n' || padding > 0xff {
+	switch {
+	case padding < NoPadding || padding == '\r' || padding == '\n' || padding > 0xff:
 		panic("invalid padding")
+	case padding != NoPadding && enc.decodeMap[byte(padding)] != invalidIndex:
+		panic("padding contained in alphabet")
 	}
-
-	for i := 0; i < len(enc.encode); i++ {
-		if rune(enc.encode[i]) == padding {
-			panic("padding contained in alphabet")
-		}
-	}
-
 	enc.padChar = padding
 	return &enc
 }
@@ -113,12 +141,16 @@ func (enc Encoding) Strict() *Encoding {
 	return &enc
 }
 
-// Encode encodes src using the encoding enc, writing
-// EncodedLen(len(src)) bytes to dst.
+/*
+ * Encoder
+ */
+
+// Encode encodes src using the encoding enc,
+// writing [Encoding.EncodedLen](len(src)) bytes to dst.
 //
 // The encoding pads the output to a multiple of 4 bytes,
 // so Encode is not appropriate for use on individual blocks
-// of a large data stream. Use NewEncoder() instead.
+// of a large data stream. Use [NewEncoder] instead.
 func (enc *Encoding) Encode(dst, src []byte) {
 	if len(src) == 0 {
 		return
@@ -128,46 +160,50 @@ func (enc *Encoding) Encode(dst, src []byte) {
 	// outside of the loop to speed up the encoder.
 	_ = enc.encode
 
-	di, si := 0, 0
-	n := (len(src) / 3) * 3
-	for si < n {
+	for len(src) >= 3 {
 		// Convert 3x 8bit source bytes into 4 bytes
-		val := uint(src[si+0])<<16 | uint(src[si+1])<<8 | uint(src[si+2])
+		val := uint(src[0])<<16 | uint(src[1])<<8 | uint(src[2])
 
-		dst[di+0] = enc.encode[val>>16&0x3F]
-		dst[di+1] = enc.encode[val>>22|val>>6&0x3C]
-		dst[di+2] = enc.encode[val>>12&0x0F|val<<4&0x30]
-		dst[di+3] = enc.encode[val>>2&0x3F]
+		_ = dst[3] // Eliminate bounds checks below.
+		dst[0] = enc.encode[val>>16&0x3F]
+		dst[1] = enc.encode[val>>22|val>>6&0x3C]
+		dst[2] = enc.encode[val>>12&0x0F|val<<4&0x30]
+		dst[3] = enc.encode[val>>2&0x3F]
 
-		si += 3
-		di += 4
+		src = src[3:]
+		dst = dst[4:]
 	}
 
-	remain := len(src) - si
-	if remain == 0 {
+	// Add the remaining small block (if any).
+	switch len(src) {
+	case 0:
 		return
-	}
-	// Add the remaining small block
-	val := uint(src[si+0]) << 16
-	if remain == 2 {
-		val |= uint(src[si+1]) << 8
-	}
-
-	dst[di+0] = enc.encode[val>>16&0x3F]
-	dst[di+1] = enc.encode[val>>22|val>>6&0x3C]
-
-	switch remain {
-	case 2:
-		dst[di+2] = enc.encode[val>>12&0x0F|val<<4&0x30]
-		if enc.padChar != NoPadding {
-			dst[di+3] = byte(enc.padChar)
-		}
 	case 1:
+		val := uint(src[0]) << 16
+		dst[0] = enc.encode[val>>16&0x3F]
+		dst[1] = enc.encode[val>>22|val>>6&0x3C]
 		if enc.padChar != NoPadding {
-			dst[di+2] = byte(enc.padChar)
-			dst[di+3] = byte(enc.padChar)
+			dst[2] = byte(enc.padChar)
+			dst[3] = byte(enc.padChar)
+		}
+	case 2:
+		val := uint(src[0])<<16 | uint(src[1])<<8
+		dst[0] = enc.encode[val>>16&0x3F]
+		dst[1] = enc.encode[val>>22|val>>6&0x3C]
+		dst[2] = enc.encode[val>>12&0x0F|val<<4&0x30]
+		if enc.padChar != NoPadding {
+			dst[3] = byte(enc.padChar)
 		}
 	}
+}
+
+// AppendEncode appends the base64 encoded src to dst
+// and returns the extended buffer.
+func (enc *Encoding) AppendEncode(dst, src []byte) []byte {
+	n := enc.EncodedLen(len(src))
+	dst = slices.Grow(dst, n)
+	enc.Encode(dst[len(dst):][:n], src)
+	return dst[:len(dst)+n]
 }
 
 // EncodeToString returns the base64 encoding of src.
@@ -175,15 +211,6 @@ func (enc *Encoding) EncodeToString(src []byte) string {
 	buf := make([]byte, enc.EncodedLen(len(src)))
 	enc.Encode(buf, src)
 	return string(buf)
-}
-
-// EncodedLen returns the length in bytes of the base64 encoding
-// of an input buffer of length n.
-func (enc *Encoding) EncodedLen(n int) int {
-	if enc.padChar == NoPadding {
-		return (n*8 + 5) / 6 // minimum # chars at 6 bits per char
-	}
-	return (n + 2) / 3 * 4 // minimum # 4-char quanta, 3 bytes each
 }
 
 type encoder struct {
@@ -235,9 +262,7 @@ func (e *encoder) Write(p []byte) (n int, err error) {
 	}
 
 	// Trailing fringe.
-	for i := 0; i < len(p); i++ {
-		e.buf[i] = p[i]
-	}
+	copy(e.buf[:], p)
 	e.nbuf = len(p)
 	n += len(p)
 	return
@@ -264,91 +289,24 @@ func NewEncoder(enc *Encoding, w io.Writer) io.WriteCloser {
 	return &encoder{enc: enc, w: w}
 }
 
+// EncodedLen returns the length in bytes of the base64 encoding
+// of an input buffer of length n.
+func (enc *Encoding) EncodedLen(n int) int {
+	if enc.padChar == NoPadding {
+		return n/3*4 + (n%3*8+5)/6 // minimum # chars at 6 bits per char
+	}
+	return (n + 2) / 3 * 4 // minimum # 4-char quanta, 3 bytes each
+}
+
+/*
+ * Decoder
+ */
+
 // CorruptInputError reports the presence of corrupt input at a given offset.
 type CorruptInputError int64
 
 func (e CorruptInputError) Error() string {
 	return "illegal base64 data at input byte " + strconv.FormatInt(int64(e), 10)
-}
-
-// DecodeString returns the bytes represented by the base64 string s.
-func (enc *Encoding) DecodeString(s string) ([]byte, error) {
-	dbuf := make([]byte, enc.DecodedLen(len(s)))
-	n, err := enc.Decode(dbuf, []byte(s))
-	return dbuf[:n], err
-}
-
-// Decode decodes src using the encoding enc. It writes at most
-// DecodedLen(len(src)) bytes to dst and returns the number of bytes
-// written. If src contains invalid base64 data, it will return the
-// number of bytes successfully written and CorruptInputError.
-// New line characters (\r and \n) are ignored.
-func (enc *Encoding) Decode(dst, src []byte) (n int, err error) {
-	if len(src) == 0 {
-		return 0, nil
-	}
-
-	// Lift the nil check outside of the loop. enc.decodeMap is directly
-	// used later in this function, to let the compiler know that the
-	// receiver can't be nil.
-	_ = enc.decodeMap
-
-	si := 0
-	for strconv.IntSize >= 64 && len(src)-si >= 8 && len(dst)-n >= 8 {
-		src2 := src[si : si+8]
-		if dn, ok := assemble64(
-			enc.decodeMap[src2[0]],
-			enc.decodeMap[src2[1]],
-			enc.decodeMap[src2[2]],
-			enc.decodeMap[src2[3]],
-			enc.decodeMap[src2[4]],
-			enc.decodeMap[src2[5]],
-			enc.decodeMap[src2[6]],
-			enc.decodeMap[src2[7]],
-		); ok {
-			binary.BigEndian.PutUint64(dst[n:], dn)
-			n += 6
-			si += 8
-		} else {
-			var ninc int
-			si, ninc, err = enc.decodeQuantum(dst[n:], src, si)
-			n += ninc
-			if err != nil {
-				return n, err
-			}
-		}
-	}
-
-	for len(src)-si >= 4 && len(dst)-n >= 4 {
-		src2 := src[si : si+4]
-		if dn, ok := assemble32(
-			enc.decodeMap[src2[0]],
-			enc.decodeMap[src2[1]],
-			enc.decodeMap[src2[2]],
-			enc.decodeMap[src2[3]],
-		); ok {
-			binary.BigEndian.PutUint32(dst[n:], dn)
-			n += 3
-			si += 4
-		} else {
-			var ninc int
-			si, ninc, err = enc.decodeQuantum(dst[n:], src, si)
-			n += ninc
-			if err != nil {
-				return n, err
-			}
-		}
-	}
-
-	for si < len(src) {
-		var ninc int
-		si, ninc, err = enc.decodeQuantum(dst[n:], src, si)
-		n += ninc
-		if err != nil {
-			return n, err
-		}
-	}
-	return n, err
 }
 
 // decodeQuantum decodes up to 4 base64 bytes. The received parameters are
@@ -429,7 +387,6 @@ func (enc *Encoding) decodeQuantum(dst, src []byte, si int) (nsi, n int, err err
 	}
 
 	// Convert 4x 6bit source bytes into 3 bytes
-
 	val := uint(dbuf[0])<<16 | uint(dbuf[1]&0x03)<<22 |
 		uint(dbuf[1]&0x3C)<<6 | uint(dbuf[2]&0x0F)<<12 |
 		uint(dbuf[2]&0x30)>>4 | uint(dbuf[3])<<2
@@ -456,48 +413,30 @@ func (enc *Encoding) decodeQuantum(dst, src []byte, si int) (nsi, n int, err err
 	return si, dlen - 1, err
 }
 
-// assemble32 assembles 4 base64 digits into 3 bytes.
-// Each digit comes from the decode map, and will be 0xff
-// if it came from an invalid character.
-func assemble32(n1, n2, n3, n4 byte) (dn uint32, ok bool) {
-	// Check that all the digits are valid. If any of them was 0xff, their
-	// bitwise OR will be 0xff.
-	if n1|n2|n3|n4 == 0xff {
-		return 0, false
+// AppendDecode appends the base64 decoded src to dst
+// and returns the extended buffer.
+// If the input is malformed, it returns the partially decoded src and an error.
+// New line characters (\r and \n) are ignored.
+func (enc *Encoding) AppendDecode(dst, src []byte) ([]byte, error) {
+	// Compute the output size without padding to avoid over allocating.
+	n := len(src)
+	for n > 0 && rune(src[n-1]) == enc.padChar {
+		n--
 	}
-	return uint32(n1)<<24 | uint32(n2&0x03)<<30 |
-			uint32(n2&0x3C)<<14 | uint32(n3&0x0F)<<20 |
-			uint32(n3&0x30)<<4 | uint32(n4)<<10,
-		true
+	n = decodedLen(n, NoPadding)
+
+	dst = slices.Grow(dst, n)
+	n, err := enc.Decode(dst[len(dst):][:n], src)
+	return dst[:len(dst)+n], err
 }
 
-// assemble64 assembles 8 base64 digits into 6 bytes.
-// Each digit comes from the decode map, and will be 0xff
-// if it came from an invalid character.
-func assemble64(n1, n2, n3, n4, n5, n6, n7, n8 byte) (dn uint64, ok bool) {
-	// Check that all the digits are valid. If any of them was 0xff, their
-	// bitwise OR will be 0xff.
-	if n1|n2|n3|n4|n5|n6|n7|n8 == 0xff {
-		return 0, false
-	}
-	return uint64(n1)<<56 | uint64(n2&0x03)<<62 |
-			uint64(n2&0x3C)<<46 | uint64(n3&0x0F)<<52 |
-			uint64(n3&0x30)<<36 | uint64(n4)<<42 |
-			uint64(n5)<<32 | uint64(n6&0x03)<<38 |
-			uint64(n6&0x3C)<<22 | uint64(n7&0x0F)<<28 |
-			uint64(n7&0x30)<<12 | uint64(n8)<<18,
-		true
-}
-
-// DecodedLen returns the maximum length in bytes of the decoded data
-// corresponding to n bytes of base64-encoded data.
-func (enc *Encoding) DecodedLen(n int) int {
-	if enc.padChar == NoPadding {
-		// Unpadded data may end with partial block of 2-3 characters.
-		return n * 6 / 8
-	}
-	// Padded base64 should always be a multiple of 4 characters in length.
-	return n / 4 * 3
+// DecodeString returns the bytes represented by the base64 string s.
+// If the input is malformed, it returns the partially decoded data and
+// [CorruptInputError]. New line characters (\r and \n) are ignored.
+func (enc *Encoding) DecodeString(s string) ([]byte, error) {
+	dbuf := make([]byte, enc.DecodedLen(len(s)))
+	n, err := enc.Decode(dbuf, []byte(s))
+	return dbuf[:n], err
 }
 
 type decoder struct {
@@ -577,6 +516,113 @@ func (d *decoder) Read(p []byte) (n int, err error) {
 	return n, d.err
 }
 
+// Decode decodes src using the encoding enc. It writes at most
+// [Encoding.DecodedLen](len(src)) bytes to dst and returns the number of bytes
+// written. The caller must ensure that dst is large enough to hold all
+// the decoded data. If src contains invalid base64 data, it will return the
+// number of bytes successfully written and [CorruptInputError].
+// New line characters (\r and \n) are ignored.
+func (enc *Encoding) Decode(dst, src []byte) (n int, err error) {
+	if len(src) == 0 {
+		return 0, nil
+	}
+
+	// Lift the nil check outside of the loop. enc.decodeMap is directly
+	// used later in this function, to let the compiler know that the
+	// receiver can't be nil.
+	_ = enc.decodeMap
+
+	si := 0
+	for strconv.IntSize >= 64 && len(src)-si >= 8 && len(dst)-n >= 8 {
+		src2 := src[si : si+8]
+		if dn, ok := assemble64(
+			enc.decodeMap[src2[0]],
+			enc.decodeMap[src2[1]],
+			enc.decodeMap[src2[2]],
+			enc.decodeMap[src2[3]],
+			enc.decodeMap[src2[4]],
+			enc.decodeMap[src2[5]],
+			enc.decodeMap[src2[6]],
+			enc.decodeMap[src2[7]],
+		); ok {
+			binary.BigEndian.PutUint64(dst[n:], dn)
+			n += 6
+			si += 8
+		} else {
+			var ninc int
+			si, ninc, err = enc.decodeQuantum(dst[n:], src, si)
+			n += ninc
+			if err != nil {
+				return n, err
+			}
+		}
+	}
+
+	for len(src)-si >= 4 && len(dst)-n >= 4 {
+		src2 := src[si : si+4]
+		if dn, ok := assemble32(
+			enc.decodeMap[src2[0]],
+			enc.decodeMap[src2[1]],
+			enc.decodeMap[src2[2]],
+			enc.decodeMap[src2[3]],
+		); ok {
+			binary.BigEndian.PutUint32(dst[n:], dn)
+			n += 3
+			si += 4
+		} else {
+			var ninc int
+			si, ninc, err = enc.decodeQuantum(dst[n:], src, si)
+			n += ninc
+			if err != nil {
+				return n, err
+			}
+		}
+	}
+
+	for si < len(src) {
+		var ninc int
+		si, ninc, err = enc.decodeQuantum(dst[n:], src, si)
+		n += ninc
+		if err != nil {
+			return n, err
+		}
+	}
+	return n, err
+}
+
+// assemble32 assembles 4 base64 digits into 3 bytes.
+// Each digit comes from the decode map, and will be 0xff
+// if it came from an invalid character.
+func assemble32(n1, n2, n3, n4 byte) (dn uint32, ok bool) {
+	// Check that all the digits are valid. If any of them was 0xff, their
+	// bitwise OR will be 0xff.
+	if n1|n2|n3|n4 == 0xff {
+		return 0, false
+	}
+	return uint32(n1)<<24 | uint32(n2&0x03)<<30 |
+			uint32(n2&0x3C)<<14 | uint32(n3&0x0F)<<20 |
+			uint32(n3&0x30)<<4 | uint32(n4)<<10,
+		true
+}
+
+// assemble64 assembles 8 base64 digits into 6 bytes.
+// Each digit comes from the decode map, and will be 0xff
+// if it came from an invalid character.
+func assemble64(n1, n2, n3, n4, n5, n6, n7, n8 byte) (dn uint64, ok bool) {
+	// Check that all the digits are valid. If any of them was 0xff, their
+	// bitwise OR will be 0xff.
+	if n1|n2|n3|n4|n5|n6|n7|n8 == 0xff {
+		return 0, false
+	}
+	return uint64(n1)<<56 | uint64(n2&0x03)<<62 |
+			uint64(n2&0x3C)<<46 | uint64(n3&0x0F)<<52 |
+			uint64(n3&0x30)<<36 | uint64(n4)<<42 |
+			uint64(n5)<<32 | uint64(n6&0x03)<<38 |
+			uint64(n6&0x3C)<<22 | uint64(n7&0x0F)<<28 |
+			uint64(n7&0x30)<<12 | uint64(n8)<<18,
+		true
+}
+
 type newlineFilteringReader struct {
 	wrapped io.Reader
 }
@@ -605,4 +651,19 @@ func (r *newlineFilteringReader) Read(p []byte) (int, error) {
 // NewDecoder constructs a new little-endian base64 stream decoder.
 func NewDecoder(enc *Encoding, r io.Reader) io.Reader {
 	return &decoder{enc: enc, r: &newlineFilteringReader{r}}
+}
+
+// DecodedLen returns the maximum length in bytes of the decoded data
+// corresponding to n bytes of base64-encoded data.
+func (enc *Encoding) DecodedLen(n int) int {
+	return decodedLen(n, enc.padChar)
+}
+
+func decodedLen(n int, padChar rune) int {
+	if padChar == NoPadding {
+		// Unpadded data may end with partial block of 2-3 characters.
+		return n/4*3 + n%4*6/8
+	}
+	// Padded base64 should always be a multiple of 4 characters in length.
+	return n / 4 * 3
 }

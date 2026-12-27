@@ -1,4 +1,4 @@
-// Derived from Go which is licensed as follows:
+// Derived from Go 1.27.5 which is licensed as follows:
 //
 // Copyright (c) 2009 The Go Authors. All rights reserved.
 //
@@ -61,6 +61,15 @@ func ExampleEncoding_EncodeToString() {
 	// VtKSUg06jl4NUM06Y34RV/
 }
 
+func ExampleEncoding_Encode() {
+	data := []byte("Hello, world!")
+	dst := make([]byte, hash.LittleEndianEncoding.EncodedLen(len(data)))
+	hash.LittleEndianEncoding.Encode(dst, data)
+	fmt.Println(string(dst))
+	// Output:
+	// 6J4Pgx49UQrPml4NV.
+}
+
 func ExampleEncoding_DecodeString() {
 	str := "nxKPZ/0NVFLMUQLOoV46..GMiF46jjvj"
 	data, err := hash.LittleEndianEncoding.DecodeString(str)
@@ -71,6 +80,20 @@ func ExampleEncoding_DecodeString() {
 	fmt.Printf("%q\n", data)
 	// Output:
 	// "some data with \x00 and \ufeff"
+}
+
+func ExampleEncoding_Decode() {
+	str := "6J4Pgx49UQrPml4NV."
+	dst := make([]byte, hash.LittleEndianEncoding.DecodedLen(len(str)))
+	n, err := hash.LittleEndianEncoding.Decode(dst, []byte(str))
+	if err != nil {
+		fmt.Println("decode error:", err)
+		return
+	}
+	dst = dst[:n]
+	fmt.Printf("%q\n", dst)
+	// Output:
+	// "Hello, world!"
 }
 
 func ExampleNewEncoder() {

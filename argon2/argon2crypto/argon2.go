@@ -1,4 +1,4 @@
-// Derived from Go supplementary cryptography libraries which is licensed as follows:
+// Derived from Go supplementary cryptography libraries v0.62.0 which is licensed as follows:
 //
 // Copyright 2017 The Go Authors. All rights reserved.
 //
@@ -50,8 +50,15 @@ const (
 )
 
 // Key derives a key from the password, salt, and cost parameters using Argon2*
-// returning a byte slice of length keyLen that can be used as cryptographic key.
+// returning a byte slice of length keyLen that can be used as cryptographic
+// key. The CPU cost and parallelism degree must be greater than zero.
 func Key(mode, version int, password, salt []byte, time, memory uint32, threads uint8, keyLen uint32) []byte {
+	if time < 1 {
+		panic("argon2: number of rounds too small")
+	}
+	if threads < 1 {
+		panic("argon2: parallelism degree too low")
+	}
 	h0 := initHash(password, salt, nil, nil, time, memory, uint32(threads), keyLen, mode, version)
 	memory = memory / (syncPoints * uint32(threads)) * (syncPoints * uint32(threads))
 	if memory < 2*syncPoints*uint32(threads) {

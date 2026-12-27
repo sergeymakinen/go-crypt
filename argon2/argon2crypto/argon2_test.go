@@ -1,4 +1,4 @@
-// Derived from Go supplementary cryptography libraries which is licensed as follows:
+// Derived from Go supplementary cryptography libraries v0.62.0 which is licensed as follows:
 //
 // Copyright 2017 The Go Authors. All rights reserved.
 //
@@ -68,6 +68,7 @@ func deriveKey(mode int, password, salt, secret, data []byte, time, memory uint3
 
 func TestArgon2(t *testing.T) {
 	defer func(sse4 bool) { useSSE4 = sse4 }(useSSE4)
+	defer func(lsx bool) { useLSX = lsx }(useLSX)
 
 	if useSSE4 {
 		t.Log("SSE4.1 version")
@@ -75,6 +76,14 @@ func TestArgon2(t *testing.T) {
 		testArgon2d(t)
 		testArgon2id(t)
 		useSSE4 = false
+	}
+
+	if useLSX {
+		t.Log("LSX version")
+		testArgon2i(t)
+		testArgon2d(t)
+		testArgon2id(t)
+		useLSX = false
 	}
 	t.Log("generic version")
 	testArgon2i(t)

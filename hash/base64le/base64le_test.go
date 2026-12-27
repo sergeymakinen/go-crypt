@@ -1,4 +1,4 @@
-// Derived from Go which is licensed as follows:
+// Derived from Go 1.27.5 which is licensed as follows:
 //
 // Copyright (c) 2009 The Go Authors. All rights reserved.
 //
@@ -35,8 +35,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/ioutil"
+	"math"
+	"reflect"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -112,7 +114,7 @@ var bigtest = testpair{
 	"IRLMn/WMmZ4PgZqNg.GMiF46oVKNUA5PdF5Ot/0RjNLNn/==",
 }
 
-func testEqual(t *testing.T, msg string, args ...interface{}) bool {
+func testEqual(t *testing.T, msg string, args ...any) bool {
 	t.Helper()
 	if args[len(args)-2] != args[len(args)-1] {
 		t.Errorf(msg, args...)
@@ -125,15 +127,16 @@ func TestEncode(t *testing.T) {
 	for _, p := range pairs {
 		for _, tt := range encodingTests {
 			got := tt.enc.EncodeToString([]byte(p.decoded))
-			testEqual(t, "Encode(%q) = %q, want %q", p.decoded,
-				got, tt.conv(p.encoded))
+			testEqual(t, "Encode(%q) = %q, want %q", p.decoded, got, tt.conv(p.encoded))
+			dst := tt.enc.AppendEncode([]byte("lead"), []byte(p.decoded))
+			testEqual(t, `AppendEncode("lead", %q) = %q, want %q`, p.decoded, string(dst), "lead"+tt.conv(p.encoded))
 		}
 	}
 }
 
 func TestEncoder(t *testing.T) {
 	for _, p := range pairs {
-		bb := &bytes.Buffer{}
+		bb := &strings.Builder{}
 		encoder := base64le.NewEncoder(padEncoding, bb)
 		encoder.Write([]byte(p.decoded))
 		encoder.Close()
@@ -144,7 +147,7 @@ func TestEncoder(t *testing.T) {
 func TestEncoderBuffering(t *testing.T) {
 	input := []byte(bigtest.decoded)
 	for bs := 1; bs <= 12; bs++ {
-		bb := &bytes.Buffer{}
+		bb := &strings.Builder{}
 		encoder := base64le.NewEncoder(padEncoding, bb)
 		for pos := 0; pos < len(input); pos += bs {
 			end := pos + bs
@@ -174,6 +177,17 @@ func TestDecode(t *testing.T) {
 			dbuf, err = tt.enc.DecodeString(encoded)
 			testEqual(t, "DecodeString(%q) = error %v, want %v", encoded, err, error(nil))
 			testEqual(t, "DecodeString(%q) = %q, want %q", encoded, string(dbuf), p.decoded)
+
+			dst, err := tt.enc.AppendDecode([]byte("lead"), []byte(encoded))
+			testEqual(t, "AppendDecode(%q) = error %v, want %v", p.encoded, err, error(nil))
+			testEqual(t, `AppendDecode("lead", %q) = %q, want %q`, p.encoded, string(dst), "lead"+p.decoded)
+
+			dst2, err := tt.enc.AppendDecode(dst[:0:len(p.decoded)], []byte(encoded))
+			testEqual(t, "AppendDecode(%q) = error %v, want %v", p.encoded, err, error(nil))
+			testEqual(t, `AppendDecode("", %q) = %q, want %q`, p.encoded, string(dst2), p.decoded)
+			if len(dst) > 0 && len(dst2) > 0 && &dst[0] != &dst2[0] {
+				t.Errorf("unexpected capacity growth: got %d, want %d", cap(dst2), cap(dst))
+			}
 		}
 	}
 }
@@ -276,45 +290,67 @@ func TestDecodeBounds(t *testing.T) {
 }
 
 func TestEncodedLen(t *testing.T) {
-	for _, tt := range []struct {
+	type test struct {
 		enc  *base64le.Encoding
 		n    int
-		want int
-	}{
+		want int64
+	}
+	tests := []test{
+		{hash.LittleEndianEncoding, 0, 0},
+		{hash.LittleEndianEncoding, 1, 2},
+		{hash.LittleEndianEncoding, 2, 3},
+		{hash.LittleEndianEncoding, 3, 4},
+		{hash.LittleEndianEncoding, 7, 10},
 		{padEncoding, 0, 0},
 		{padEncoding, 1, 4},
 		{padEncoding, 2, 4},
 		{padEncoding, 3, 4},
 		{padEncoding, 4, 8},
 		{padEncoding, 7, 12},
-		{hash.LittleEndianEncoding, 0, 0},
-		{hash.LittleEndianEncoding, 1, 2},
-		{hash.LittleEndianEncoding, 2, 3},
-		{hash.LittleEndianEncoding, 3, 4},
-		{hash.LittleEndianEncoding, 7, 10},
-	} {
-		if got := tt.enc.EncodedLen(tt.n); got != tt.want {
+	}
+	// check overflow
+	switch strconv.IntSize {
+	case 32:
+		tests = append(tests, test{hash.LittleEndianEncoding, (math.MaxInt-5)/8 + 1, 357913942})
+		tests = append(tests, test{hash.LittleEndianEncoding, math.MaxInt/4*3 + 2, math.MaxInt})
+	case 64:
+		tests = append(tests, test{hash.LittleEndianEncoding, (math.MaxInt-5)/8 + 1, 1537228672809129302})
+		tests = append(tests, test{hash.LittleEndianEncoding, math.MaxInt/4*3 + 2, math.MaxInt})
+	}
+	for _, tt := range tests {
+		if got := tt.enc.EncodedLen(tt.n); int64(got) != tt.want {
 			t.Errorf("EncodedLen(%d): got %d, want %d", tt.n, got, tt.want)
 		}
 	}
 }
 
 func TestDecodedLen(t *testing.T) {
-	for _, tt := range []struct {
+	type test struct {
 		enc  *base64le.Encoding
 		n    int
-		want int
-	}{
-		{padEncoding, 0, 0},
-		{padEncoding, 4, 3},
-		{padEncoding, 8, 6},
+		want int64
+	}
+	tests := []test{
 		{hash.LittleEndianEncoding, 0, 0},
 		{hash.LittleEndianEncoding, 2, 1},
 		{hash.LittleEndianEncoding, 3, 2},
 		{hash.LittleEndianEncoding, 4, 3},
 		{hash.LittleEndianEncoding, 10, 7},
-	} {
-		if got := tt.enc.DecodedLen(tt.n); got != tt.want {
+		{padEncoding, 0, 0},
+		{padEncoding, 4, 3},
+		{padEncoding, 8, 6},
+	}
+	// check overflow
+	switch strconv.IntSize {
+	case 32:
+		tests = append(tests, test{hash.LittleEndianEncoding, math.MaxInt/6 + 1, 268435456})
+		tests = append(tests, test{hash.LittleEndianEncoding, math.MaxInt, 1610612735})
+	case 64:
+		tests = append(tests, test{hash.LittleEndianEncoding, math.MaxInt/6 + 1, 1152921504606846976})
+		tests = append(tests, test{hash.LittleEndianEncoding, math.MaxInt, 6917529027641081855})
+	}
+	for _, tt := range tests {
+		if got := tt.enc.DecodedLen(tt.n); int64(got) != tt.want {
 			t.Errorf("DecodedLen(%d): got %d, want %d", tt.n, got, tt.want)
 		}
 	}
@@ -337,7 +373,7 @@ func TestBig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Encoder.Close() = %v want nil", err)
 	}
-	decoded, err := ioutil.ReadAll(base64le.NewDecoder(hash.LittleEndianEncoding, encoded))
+	decoded, err := io.ReadAll(base64le.NewDecoder(hash.LittleEndianEncoding, encoded))
 	if err != nil {
 		t.Fatalf("io.ReadAll(NewDecoder(...)): %v", err)
 	}
@@ -416,7 +452,7 @@ func TestDecoderIssue3577(t *testing.T) {
 	})
 	errc := make(chan error, 1)
 	go func() {
-		_, err := ioutil.ReadAll(d)
+		_, err := io.ReadAll(d)
 		errc <- err
 	}()
 	select {
@@ -426,6 +462,70 @@ func TestDecoderIssue3577(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Errorf("timeout; Decoder blocked without returning an error")
+	}
+}
+
+func TestDecoderIssue4779(t *testing.T) {
+	encoded := `CP/EAT8AAAEF
+AQEBAQEBAAAAAAAAAAMAAQIEBQYHCAkKCwEAAQUBAQEBAQEAAAAAAAAAAQACAwQFBgcICQoLEAAB
+BAEDAgQCBQcGCAUDDDMBAAIRAwQhEjEFQVFhEyJxgTIGFJGhsUIjJBVSwWIzNHKC0UMHJZJT8OHx
+Y3M1FqKygyZEk1RkRcKjdDYX0lXiZfKzhMPTdePzRieUpIW0lcTU5PSltcXV5fVWZnaGlqa2xtbm
+9jdHV2d3h5ent8fX5/cRAAICAQIEBAMEBQYHBwYFNQEAAhEDITESBEFRYXEiEwUygZEUobFCI8FS
+0fAzJGLhcoKSQ1MVY3M08SUGFqKygwcmNcLSRJNUoxdkRVU2dGXi8rOEw9N14/NGlKSFtJXE1OT0
+pbXF1eX1VmZ2hpamtsbW5vYnN0dXZ3eHl6e3x//aAAwDAQACEQMRAD8A9VSSSSUpJJJJSkkkJ.Tj
+1kiy1jCJJDnAcCTykpKkuQ6p/jN6FgmxlNduXawwAzaGH.V6jn/R/wCt71zdn.N/qL3kVYFNYB4N
+ji6PDVjWpKp9TSXnvTf8bFNjg3qOEa2n6VlLpj/rT/pf567DpX1i6L1hs9Py67X8mqdtg/rUWbbf
+.gkp0kkkklKSSSSUpJJJJT//0PVUkkklKVLq3WMDpGI7KzrNjADtYNXvI/Mqr/Pd/q9W3vaxjnvM
+NaCXE9gNSvGPrf8AWS3qmba5jjsJhoB0DAf0NDf6sevf./lf8Hj0JJATfWT6/dV6oXU1uOLQeKKn
+EQP.Hubtfe/.R7Mf/g7f5xcocp..Z11JMCJPgFBxOg7/AOuqDx8I/ikpkXkmSdU8mJIJA/O8EMAy
+j.mSARB/17pKVXYWHXjsj7yIex0PadzXMO1zT5KHoNA3HT8ietoGhgjsfA.CSnvvqh/jJtqsrwOv
+2b6NGNzXfTYexzJ.nU7/ALkf4P8Awv6P9KvTQQ4AgyDqCF85Pho3CTB7eHwXoH.LT65uZbX9X.o2
+bqbPb06551Y4
+`
+	encodedShort := strings.ReplaceAll(encoded, "\n", "")
+
+	dec := base64le.NewDecoder(padEncoding, strings.NewReader(encoded))
+	res1, err := io.ReadAll(dec)
+	if err != nil {
+		t.Errorf("ReadAll failed: %v", err)
+	}
+
+	dec = base64le.NewDecoder(padEncoding, strings.NewReader(encodedShort))
+	var res2 []byte
+	res2, err = io.ReadAll(dec)
+	if err != nil {
+		t.Errorf("ReadAll failed: %v", err)
+	}
+
+	if !bytes.Equal(res1, res2) {
+		t.Error("Decoded results not equal")
+	}
+}
+
+func TestDecoderIssue7733(t *testing.T) {
+	s, err := padEncoding.DecodeString("V7qMY/=====")
+	want := base64le.CorruptInputError(8)
+	if !reflect.DeepEqual(want, err) {
+		t.Errorf("Error = %v; want CorruptInputError(8)", err)
+	}
+	if string(s) != "abcd" {
+		t.Errorf("DecodeString = %q; want abcd", s)
+	}
+}
+
+func TestDecoderIssue15656(t *testing.T) {
+	_, err := padEncoding.Strict().DecodeString("WvLTlMrX9NpYDQlEIFlnDB==")
+	want := base64le.CorruptInputError(22)
+	if !reflect.DeepEqual(want, err) {
+		t.Errorf("Error = %v; want CorruptInputError(22)", err)
+	}
+	_, err = padEncoding.Strict().DecodeString("WvLTlMrX9NpYDQlEIFlnD.==")
+	if err != nil {
+		t.Errorf("Error = %v; want nil", err)
+	}
+	_, err = padEncoding.DecodeString("WvLTlMrX9NpYDQlEIFlnDB==")
+	if err != nil {
+		t.Errorf("Error = %v; want nil", err)
 	}
 }
 
@@ -466,14 +566,14 @@ func TestDecoderRaw(t *testing.T) {
 
 	// Through reader. Used to fail.
 	r := base64le.NewDecoder(hash.LittleEndianEncoding, bytes.NewReader([]byte(source)))
-	dec2, err := ioutil.ReadAll(io.LimitReader(r, 100))
+	dec2, err := io.ReadAll(io.LimitReader(r, 100))
 	if err != nil || !bytes.Equal(dec2, want) {
 		t.Errorf("reading NewDecoder(hash.LittleEndianEncoding, %q) = %x, %v, want %x, nil", source, dec2, err, want)
 	}
 
 	// Should work with padding.
 	r = base64le.NewDecoder(padEncoding, bytes.NewReader([]byte(source+"==")))
-	dec3, err := ioutil.ReadAll(r)
+	dec3, err := io.ReadAll(r)
 	if err != nil || !bytes.Equal(dec3, want) {
 		t.Errorf("reading NewDecoder(hash.LittleEndianEncoding, %q) = %x, %v, want %x, nil", source+"==", dec3, err, want)
 	}
