@@ -2,6 +2,7 @@ package hash
 
 import (
 	"bytes"
+	"encoding"
 	"errors"
 	"reflect"
 	"testing"
@@ -34,9 +35,25 @@ func TestMarshal(t *testing.T) {
 	}
 	m1 := testMarshal("$ok$")
 	m2 := testMarshal("ok")
+	type marshalers struct {
+		HashPrefix string
+		M1         testMarshal
+		M2         ptrTestMarshal
+		M3         *ptrTestMarshal
+		M4         encoding.TextMarshaler
+		M5         *ptrTestMarshal `hash:"omitempty"`
+	}
+	m3 := ptrTestMarshal("ok")
+	h := marshalers{
+		HashPrefix: "$x$",
+		M1:         "ok",
+		M2:         m3,
+		M3:         &m3,
+		M4:         &m3,
+	}
 	tests := []struct {
 		name          string
-		v             interface{}
+		v             any
 		s             string
 		skipUnmarshal bool
 	}{
@@ -187,6 +204,30 @@ func TestMarshal(t *testing.T) {
 			},
 			s: "foobar",
 		},
+		{
+			name: "empty last value",
+			v: struct {
+				HashPrefix string
+				S1         string
+				S2         string
+			}{
+				HashPrefix: "$x$",
+				S1:         "foo",
+			},
+			s: "$x$foo$",
+		},
+		{
+			name:          "addressable marshalers",
+			v:             &h,
+			s:             "$x$ok$pointerok$pointerok$pointerok",
+			skipUnmarshal: true,
+		},
+		{
+			name:          "not addressable marshalers",
+			v:             h,
+			s:             "$x$ok$pointerok$pointerok$pointerok",
+			skipUnmarshal: true,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -201,7 +242,7 @@ func TestMarshal(t *testing.T) {
 				return
 			}
 			typ := reflect.TypeOf(test.v)
-			if typ.Kind() == reflect.Ptr {
+			if typ.Kind() == reflect.Pointer {
 				typ = typ.Elem()
 			}
 			v := reflect.New(typ).Interface()
@@ -215,11 +256,17 @@ func TestMarshal(t *testing.T) {
 	}
 }
 
+type ptrTestMarshal string
+
+func (m *ptrTestMarshal) MarshalText() ([]byte, error) {
+	return []byte("pointer" + string(*m)), nil
+}
+
 func TestMarshalShouldFail(t *testing.T) {
 	b := true
 	tests := []struct {
 		name string
-		v    interface{}
+		v    any
 		err  error
 	}{
 		{
@@ -264,6 +311,16 @@ func TestMarshalShouldFail(t *testing.T) {
 			},
 		},
 		{
+			name: "zero length mismatch",
+			v: struct {
+				S1 string `hash:"length:0"`
+			}{S1: "foo"},
+			err: &UnsupportedValueError{
+				Field: "S1",
+				Str:   "length mismatch",
+			},
+		},
+		{
 			name: "invalid character",
 			v: struct {
 				S1 string `hash:"enc:base64"`
@@ -294,9 +351,7 @@ func TestMarshalShouldFail(t *testing.T) {
 			},
 		},
 	}
-	for _, test := range invalidTags {
-		tests = append(tests, test)
-	}
+	tests = append(tests, invalidTags...)
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			switch err := test.err.(type) {

@@ -9,7 +9,7 @@ import (
 	"github.com/sergeymakinen/go-crypt/hash/parse"
 )
 
-var textUnmarshalerType = reflect.TypeOf((*encoding.TextUnmarshaler)(nil)).Elem()
+var textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
 
 // UnmarshalTypeError describes a value that was
 // not appropriate for a value of a specific Go type.
@@ -39,10 +39,10 @@ func (e *InvalidUnmarshalError) Error() string {
 	if e.Type == nil {
 		return "Unmarshal(nil)"
 	}
-	if e.Type.Kind() != reflect.Ptr {
+	if e.Type.Kind() != reflect.Pointer {
 		return "Unmarshal(non-pointer " + e.Type.String() + ")"
 	}
-	if e.Type.Kind() != reflect.Struct {
+	if indirectType(e.Type).Kind() != reflect.Struct {
 		return "Unmarshal(" + e.Type.String() + ")"
 	}
 	return "Unmarshal(nil " + e.Type.String() + ")"
@@ -58,9 +58,9 @@ func (e *InvalidUnmarshalError) Error() string {
 // To unmarshal data into a pointer, Unmarshal unmarshals data into
 // the value pointed at by the pointer. If the pointer is nil, Unmarshal
 // allocates a new value for it to point to
-func Unmarshal(hash string, v interface{}) error {
+func Unmarshal(hash string, v any) error {
 	val := reflect.ValueOf(v)
-	if val.Kind() != reflect.Ptr || val.IsNil() {
+	if val.Kind() != reflect.Pointer || val.IsNil() {
 		return &InvalidUnmarshalError{reflect.TypeOf(v)}
 	}
 	val = unmarshalIndirect(val)
@@ -157,7 +157,7 @@ func Unmarshal(hash string, v interface{}) error {
 			}
 		case !fi.Opts.Group && frag.Type() == parse.NodeValue:
 			switch {
-			case fi.Opts.Param != "" && strings.HasPrefix(frag.String(), fi.Opts.Param), fi.Opts.Param == "":
+			case fi.Opts.Param != "" && strings.HasPrefix(frag.String(), fi.Opts.Param+"="), fi.Opts.Param == "":
 				// Param/value
 				if err := unmarshal(frag, ti, fi, unmarshalIndirect(val.FieldByIndex(fi.Index))); err != nil {
 					return err
@@ -207,7 +207,7 @@ func unmarshal(node parse.Node, ti *typeInfo, fi *fieldInfo, v reflect.Value) er
 	if fi.Opts.Param != "" {
 		s = strings.TrimPrefix(s, fi.Opts.Param+"=")
 	}
-	if fi.Opts.Length > 0 {
+	if fi.Opts.Length >= 0 {
 		if fi.Opts.Inline {
 			if len(s) < fi.Opts.Length {
 				return newUnmarshalError(node, ti, fi, "length mismatch")
@@ -304,12 +304,12 @@ func unmarshalIndirect(v reflect.Value) reflect.Value {
 			done = true
 			if !v.IsNil() {
 				e := v.Elem()
-				if e.Kind() == reflect.Ptr && !e.IsNil() {
+				if e.Kind() == reflect.Pointer && !e.IsNil() {
 					v = e
 					done = false
 				}
 			}
-		case reflect.Ptr:
+		case reflect.Pointer:
 			if v.IsNil() {
 				v.Set(reflect.New(v.Type().Elem()))
 			}

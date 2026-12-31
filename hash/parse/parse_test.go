@@ -82,6 +82,64 @@ func TestParse(t *testing.T) {
 			},
 		},
 		{
+			input: "$prefix$a$",
+			tree: &Tree{
+				Prefix: &PrefixNode{
+					Text: "$prefix$",
+					end:  8,
+				},
+				Fragments: []FragmentNode{
+					&ValueNode{
+						Value: "a",
+						pos:   8,
+						end:   9,
+					},
+					&ValueNode{
+						pos: 10,
+						end: 10,
+					},
+				},
+			},
+		},
+		{
+			input: "$prefix$a,",
+			tree: &Tree{
+				Prefix: &PrefixNode{
+					Text: "$prefix$",
+					end:  8,
+				},
+				Fragments: []FragmentNode{
+					&GroupNode{Values: []*ValueNode{
+						{
+							Value: "a",
+							pos:   8,
+							end:   9,
+						},
+						{
+							pos: 10,
+							end: 10,
+						},
+					}},
+				},
+			},
+		},
+		{
+			input: "$prefix$_abc",
+			tree: &Tree{
+				Prefix: &PrefixNode{
+					Text: "$prefix$",
+					end:  8,
+				},
+				Fragments: []FragmentNode{
+					&ValueNode{
+						Value: "_abc",
+						pos:   8,
+						end:   12,
+					},
+				},
+			},
+		},
+		{
 			input: "_",
 			tree: &Tree{Prefix: &PrefixNode{
 				Text: "_",

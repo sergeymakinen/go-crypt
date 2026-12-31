@@ -60,7 +60,7 @@ func TestUnmarshal(t *testing.T) {
 	}
 	tests := []struct {
 		name, hash string
-		v          interface{}
+		v          any
 	}{
 		{
 			name: "field override",
@@ -234,7 +234,7 @@ func TestUnmarshal(t *testing.T) {
 
 var invalidTags = []struct {
 	name string
-	v    interface{}
+	v    any
 	err  error
 }{
 	{
@@ -295,27 +295,11 @@ var invalidTags = []struct {
 }
 
 func TestUnmarshalShouldFail(t *testing.T) {
-	b := true
 	tests := []struct {
 		name, hash string
-		v          interface{}
+		v          any
 		err        error
 	}{
-		{
-			name: "nil",
-			v:    nil,
-			err:  &InvalidUnmarshalError{},
-		},
-		{
-			name: "non-ptr",
-			v:    true,
-			err:  &InvalidUnmarshalError{},
-		},
-		{
-			name: "non-struct",
-			v:    &b,
-			err:  &InvalidUnmarshalError{},
-		},
 		{
 			name: "invalid hash",
 			hash: "$foo",
@@ -475,6 +459,32 @@ func TestUnmarshalShouldFail(t *testing.T) {
 			},
 		},
 		{
+			name: "zero length mismatch",
+			hash: "foo",
+			v: &struct {
+				S1 string `hash:"length:0"`
+			}{},
+			err: &UnmarshalTypeError{
+				Value:  "value",
+				Offset: 3,
+				Field:  "S1",
+				Msg:    "length mismatch",
+			},
+		},
+		{
+			name: "zero length derived from array mismatch",
+			hash: "foo",
+			v: &struct {
+				S1 [0]byte
+			}{},
+			err: &UnmarshalTypeError{
+				Value:  "value",
+				Offset: 3,
+				Field:  "S1",
+				Msg:    "length mismatch",
+			},
+		},
+		{
 			name: "inline length mismatch",
 			hash: "foo",
 			v: &struct {
@@ -614,7 +624,7 @@ func TestUnmarshalShouldFail(t *testing.T) {
 		v := test.v
 		tests = append(tests, struct {
 			name, hash string
-			v          interface{}
+			v          any
 			err        error
 		}{
 			name: test.name,
@@ -626,10 +636,6 @@ func TestUnmarshalShouldFail(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			switch err := test.err.(type) {
-			case *InvalidUnmarshalError:
-				if err.Type == nil {
-					err.Type = reflect.TypeOf(test.v)
-				}
 			case *UnmarshalTypeError:
 				if err.Struct == "" && err.Field != "" {
 					err.Struct = reflect.TypeOf(test.v).String()
@@ -642,6 +648,52 @@ func TestUnmarshalShouldFail(t *testing.T) {
 			}
 			if err := Unmarshal(test.hash, test.v); !testutil.IsEqualError(err, test.err) {
 				t.Errorf("Unmarshal() = %v; want %v", err, test.err)
+			}
+		})
+	}
+}
+
+func TestInvalidUnmarshalError(t *testing.T) {
+	type hash struct{}
+	tests := []struct {
+		name     string
+		v        any
+		expected string
+	}{
+		{
+			name:     "nil",
+			v:        nil,
+			expected: "Unmarshal(nil)",
+		},
+		{
+			name:     "non-pointer",
+			v:        hash{},
+			expected: "Unmarshal(non-pointer hash.hash)",
+		},
+		{
+			name:     "pointer to non-struct",
+			v:        new(int),
+			expected: "Unmarshal(*int)",
+		},
+		{
+			name:     "nil pointer to struct",
+			v:        (*hash)(nil),
+			expected: "Unmarshal(nil *hash.hash)",
+		},
+		{
+			name:     "nil pointer to struct pointer",
+			v:        (**hash)(nil),
+			expected: "Unmarshal(nil **hash.hash)",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := Unmarshal("", tt.v)
+			if expected := (&InvalidUnmarshalError{Type: reflect.TypeOf(tt.v)}); !testutil.IsEqualError(err, expected) {
+				t.Fatalf("Unmarshal() = %v; want %v", err, expected)
+			}
+			if err.Error() != tt.expected {
+				t.Errorf("InvalidUnmarshalError.Error() = %q; want %q", err, tt.expected)
 			}
 		})
 	}

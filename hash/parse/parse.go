@@ -1,12 +1,13 @@
 // Package parse builds parse trees for crypt(3) hashes.
 //
 // Supported schemes:
-//	- DES: <value>(<value>)*
-//	- DES Extended (BSDi): _<value>(<value>)*
-//	- MCF/PHC: $<id>$fragment($<fragment>)*
-//	Where:
-//	 - <fragment> is (<group>|<param>=<value>|<value>)
-//	 - <group> is <param>=<value>,<param>=<value>(,<param>=<value>)*
+//   - DES: <value>(<value>)*
+//   - DES Extended (BSDi): _<value>(<value>)*
+//   - MCF/PHC: $<id>$fragment($<fragment>)*
+//
+// Where:
+//   - <fragment> is (<group>|<param>=<value>|<value>)
+//   - <group> is <param>=<value>,<param>=<value>(,<param>=<value>)*
 package parse
 
 // SyntaxError suggests that the hash is invalid.

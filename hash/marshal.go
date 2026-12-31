@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-var textMarshalerType = reflect.TypeOf((*encoding.TextMarshaler)(nil)).Elem()
+var textMarshalerType = reflect.TypeFor[encoding.TextMarshaler]()
 
 // UnsupportedTypeError is returned by Marshal when attempting
 // to encode an unsupported value type.
@@ -50,12 +50,13 @@ func (e *UnsupportedValueError) Error() string {
 // unless the field is omitted for the reason given below.
 //
 // If the struct has a field named HashPrefix,
-// Unmarshal records the hash prefix in that field (only strings are supported).
+// Marshal uses its value as the hash prefix (only strings are supported).
 //
 // The encoding of each struct field can be customized by the format string
 // stored under the "hash" key in the struct field's tag.
 // The format string contains the following comma-separated list of options:
-//	omitempty  causes the field to be is omitted if the field value is empty
+//
+//	omitempty  causes the field to be omitted if the field value is empty
 //	group      marks the field belonging to a param group
 //	param:x    marks the field as a key-value param
 //	enc:x      sets the encoding of the field (hash, base64 or none)
@@ -69,10 +70,13 @@ func (e *UnsupportedValueError) Error() string {
 // and is not a nil pointer, Marshal calls its MarshalText method.
 //
 // Otherwise, Marshal can encode the following types:
-//	- byte arrays
-//	- byte slices
-//	- signed or unsigned integers
-//	- strings
+//   - byte arrays
+//   - byte slices
+//   - signed or unsigned integers
+//   - strings
+//
+// Marshal ensures that a value is always addressable (by copying it if necessary),
+// so that a MarshalText method with a pointer receiver is always called.
 //
 // Anonymous struct fields are marshaled as if their inner exported fields
 // were fields in the outer struct, subject to the usual Go visibility rules.
@@ -80,7 +84,7 @@ func (e *UnsupportedValueError) Error() string {
 // Pointer values encode as the value pointed to.
 //
 // Interface values encode as the value contained in the interface.
-func Marshal(v interface{}) (string, error) {
+func Marshal(v any) (string, error) {
 	val := indirect(reflect.ValueOf(v))
 	if !val.IsValid() || val.Kind() != reflect.Struct {
 		return "", &UnsupportedTypeError{Type: reflect.TypeOf(v)}
@@ -131,7 +135,7 @@ func marshalValue(t reflect.Type, fi *fieldInfo, v reflect.Value) (string, error
 	if err != nil {
 		return "", err
 	}
-	if fi.Opts.Length > 0 && len(s) != fi.Opts.Length {
+	if fi.Opts.Length >= 0 && len(s) != fi.Opts.Length {
 		return "", &UnsupportedValueError{
 			Value:  v,
 			Struct: t.String(),
@@ -156,8 +160,8 @@ func marshal(t reflect.Type, fi *fieldInfo, v reflect.Value) (string, error) {
 	if !v.IsValid() {
 		return "", nil
 	}
-	if v.CanInterface() && v.Type().Implements(textMarshalerType) {
-		b, err := v.Interface().(encoding.TextMarshaler).MarshalText()
+	if m, ok := asTextMarshaler(v); ok {
+		b, err := m.MarshalText()
 		if err != nil {
 			return "", &UnsupportedValueError{
 				Value:  v,
@@ -200,6 +204,19 @@ func marshal(t reflect.Type, fi *fieldInfo, v reflect.Value) (string, error) {
 	}
 }
 
+func asTextMarshaler(v reflect.Value) (encoding.TextMarshaler, bool) {
+	if !v.CanInterface() || !reflect.PointerTo(v.Type()).Implements(textMarshalerType) {
+		return nil, false
+	}
+
+	if !v.CanAddr() {
+		p := reflect.New(v.Type())
+		p.Elem().Set(v)
+		v = p.Elem()
+	}
+	return v.Addr().Interface().(encoding.TextMarshaler), true
+}
+
 func indirect(v reflect.Value) reflect.Value {
 	for {
 		if !v.IsValid() {
@@ -207,7 +224,7 @@ func indirect(v reflect.Value) reflect.Value {
 		}
 		typ := v.Type()
 		switch typ.Kind() {
-		case reflect.Interface, reflect.Ptr:
+		case reflect.Interface, reflect.Pointer:
 			if v.IsNil() {
 				return reflect.Value{}
 			}
@@ -230,7 +247,7 @@ func isEmpty(v reflect.Value) bool {
 		return v.Uint() == 0
 	case reflect.Float32, reflect.Float64:
 		return v.Float() == 0
-	case reflect.Interface, reflect.Ptr:
+	case reflect.Interface, reflect.Pointer:
 		return v.IsNil()
 	}
 	return false

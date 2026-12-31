@@ -156,8 +156,57 @@ func TestLex(t *testing.T) {
 					Value: ",",
 				},
 				{
+					Type: tokenValue,
+					Pos:  20,
+				},
+				{
 					Type: tokenEOF,
 					Pos:  20,
+				},
+			},
+		},
+		{
+			input: "$prefix$a$",
+			tokens: []token{
+				{
+					Type:  tokenPrefix,
+					Value: "$prefix$",
+				},
+				{
+					Type:  tokenValue,
+					Pos:   8,
+					Value: "a",
+				},
+				{
+					Type:  tokenDollar,
+					Pos:   9,
+					Value: "$",
+				},
+				{
+					Type: tokenValue,
+					Pos:  10,
+				},
+				{
+					Type: tokenEOF,
+					Pos:  10,
+				},
+			},
+		},
+		{
+			input: "$prefix$_abc",
+			tokens: []token{
+				{
+					Type:  tokenPrefix,
+					Value: "$prefix$",
+				},
+				{
+					Type:  tokenValue,
+					Pos:   8,
+					Value: "_abc",
+				},
+				{
+					Type: tokenEOF,
+					Pos:  12,
 				},
 			},
 		},

@@ -45,7 +45,7 @@ func (l *lexer) emit(t tokenType) {
 	l.start = l.pos
 }
 
-func (l *lexer) errorf(format string, args ...interface{}) stateFn {
+func (l *lexer) errorf(format string, args ...any) stateFn {
 	l.tokens <- token{
 		Type:  tokenError,
 		Pos:   l.pos,
@@ -89,11 +89,15 @@ func lexPrefix(l *lexer) stateFn {
 			l.pos = Pos(len(l.input))
 			return l.errorf("missing prefix end")
 		}
-	}
-	if strings.HasPrefix(l.input[l.pos:], "_") {
+	} else if strings.HasPrefix(l.input, "_") {
 		l.pos++
 		l.emit(tokenPrefix)
 	}
+	if int(l.pos) == len(l.input) {
+		l.emit(tokenEOF)
+		return nil
+	}
+
 	return lexFragment
 }
 
@@ -110,9 +114,7 @@ func lexFragment(l *lexer) stateFn {
 		return lexFragment
 	}
 	l.pos = Pos(len(l.input))
-	if l.pos > l.start {
-		l.emit(tokenValue)
-	}
+	l.emit(tokenValue)
 	l.emit(tokenEOF)
 	return nil
 }

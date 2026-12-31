@@ -31,7 +31,7 @@ type fieldOpts struct {
 	Group     bool
 	Param     string
 	Encoding  *hashutil.Encoding
-	Length    int
+	Length    int // -1 if not set
 	Inline    bool
 	Base      int
 }
@@ -155,7 +155,7 @@ func getRawTypeInfo(t reflect.Type) *typeInfo {
 		}
 		if sf.Anonymous {
 			st := sf.Type
-			for st.Kind() == reflect.Ptr {
+			for st.Kind() == reflect.Pointer {
 				st = st.Elem()
 			}
 			if st.Kind() == reflect.Struct {
@@ -172,6 +172,7 @@ func getRawTypeInfo(t reflect.Type) *typeInfo {
 			Type:  sf.Type,
 			Opts: fieldOpts{
 				Encoding: hashutil.HashEncoding,
+				Length:   -1,
 				Base:     10,
 			},
 		}
@@ -199,7 +200,7 @@ func getRawTypeInfo(t reflect.Type) *typeInfo {
 				fi.Opts.Group = true
 			case strings.HasPrefix(part, "length:"):
 				if v, err := strconv.ParseUint(part[7:], 10, 32); err == nil {
-					if fi.Opts.Length == 0 || int(v) < fi.Opts.Length {
+					if fi.Opts.Length < 0 || int(v) < fi.Opts.Length {
 						fi.Opts.Length = int(v)
 					}
 				}
@@ -234,17 +235,17 @@ func getTypeInfo(t reflect.Type) (*typeInfo, error) {
 		if err := info.normalize(); err != nil {
 			return nil, err
 		}
-		f, _ = typeCache.LoadOrStore(t, info)
+		f, _ = typeCache.LoadOrStore(typ, info)
 	}
-	ti := &(*f.(*typeInfo))
+	ti := *f.(*typeInfo)
 	ti.Struct = t
-	return ti, nil
+	return &ti, nil
 }
 
 func indirectType(typ reflect.Type) reflect.Type {
 	for {
 		switch typ.Kind() {
-		case reflect.Ptr:
+		case reflect.Pointer:
 			typ = typ.Elem()
 		default:
 			return typ
