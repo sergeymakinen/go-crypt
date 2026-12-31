@@ -2,17 +2,17 @@
 package bcrypt
 
 import (
-	"bytes"
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
+	"slices"
 	"strconv"
 
 	"github.com/sergeymakinen/go-crypt"
 	crypthash "github.com/sergeymakinen/go-crypt/hash"
 	"github.com/sergeymakinen/go-crypt/internal/cryptoutil"
 	"github.com/sergeymakinen/go-crypt/internal/hashutil"
-	"golang.org/x/crypto/blowfish"
+	"golang.org/x/crypto/blowfish" //nolint:staticcheck // deprecated, but bcrypt is based on it
 )
 
 const encoder = "./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
@@ -68,6 +68,7 @@ type CompatibilityOptions struct {
 }
 
 // Key returns a bcrypt key derived from the password, salt, cost and compatibility options.
+// Only the first 72 bytes of the password are used.
 //
 // The opts parameter is optional. If nil, default options are used.
 func Key(password, salt []byte, cost uint8, opts *CompatibilityOptions) ([]byte, error) {
@@ -79,18 +80,6 @@ func Key(password, salt []byte, cost uint8, opts *CompatibilityOptions) ([]byte,
 	default:
 		return nil, UnsupportedPrefixError(opts.Prefix)
 	}
-	n := len(password)
-	if opts.Prefix == Prefix2b && n > 72 {
-		// BUG: if the version is 2b and the string length is greater than 72,
-		// only first 72 characters will be used.
-		// It's intentional to emulate the old behavior.
-		password = password[:72]
-	} else if n >= 254 {
-		// BUG: if the version is older than 2b and the string length is greater than or equal to 254,
-		// 72 zero digits will be used instead.
-		// It's intentional to emulate the old behavior.
-		password = bytes.Repeat([]byte{'0'}, 72)
-	}
 	if n := len(salt); n != SaltLength {
 		return nil, InvalidSaltLengthError(n)
 	}
@@ -98,7 +87,7 @@ func Key(password, salt []byte, cost uint8, opts *CompatibilityOptions) ([]byte,
 		return nil, InvalidSaltError(salt[i])
 	}
 	decSalt := make([]byte, Encoding.DecodedLen(len(salt)))
-	Encoding.Decode(decSalt, salt)
+	_, _ = Encoding.Decode(decSalt, salt)
 	if cost < MinCost || cost > MaxCost {
 		return nil, InvalidCostError(cost)
 	}
@@ -112,7 +101,7 @@ func encode(key, salt []byte, rounds uint8, prefix string) ([]byte, error) {
 		return nil, err
 	}
 	for i := 0; i < 24; i += 8 {
-		for j := 0; j < 64; j++ {
+		for range 64 {
 			c.Encrypt(b[i:i+8], b[i:i+8])
 		}
 	}
@@ -123,7 +112,7 @@ func setup(key, salt []byte, cost uint8, prefix string) (*blowfish.Cipher, error
 	if prefix != Prefix2 {
 		// BUG: if the version is 2, no zero byte is appended to the key.
 		// It's intentional to emulate the old behavior.
-		key = append(key, 0)
+		key = append(slices.Clip(key), 0)
 	}
 	c, err := blowfish.NewSaltedCipher(key, salt)
 	if err != nil {
@@ -170,6 +159,7 @@ type scheme struct {
 }
 
 // NewHash returns the crypt(3) bcrypt hash of the password at the given cost.
+// Only the first 72 bytes of the password are used.
 func NewHash(password string, cost uint8) (string, error) {
 	scheme := scheme{
 		HashPrefix: Prefix2b,
@@ -196,6 +186,7 @@ func Params(hash string) (salt []byte, cost uint8, opts *CompatibilityOptions, e
 }
 
 // Check compares the given crypt(3) bcrypt hash with a new hash derived from the password.
+// Only the first 72 bytes of the password are used.
 // Returns nil on success, or an error on failure.
 func Check(hash, password string) error {
 	var scheme scheme

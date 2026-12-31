@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/sergeymakinen/go-crypt"
 	crypthash "github.com/sergeymakinen/go-crypt/hash"
 	"github.com/sergeymakinen/go-crypt/internal/testutil"
 )
@@ -44,28 +45,28 @@ func TestParse(t *testing.T) {
 			opts:     &CompatibilityOptions{Prefix: Prefix2b},
 		},
 		{
-			hash:     "$2a$04$R1lJ2gkNaoPGdafE.H.16.nVyh2niHsGJhayOHLMiXlI45o8/DU.6",
+			hash:     "$2a$04$R1lJ2gkNaoPGdafE.H.16.1MKHPvmKwryeulRe225LKProWYwt9Oi",
 			password: strings.Repeat("0123456789", 26)[:254],
 			salt:     []byte("R1lJ2gkNaoPGdafE.H.16."),
 			cost:     4,
 			opts:     &CompatibilityOptions{Prefix: Prefix2a},
 		},
 		{
-			hash:     "$2a$04$R1lJ2gkNaoPGdafE.H.16.nVyh2niHsGJhayOHLMiXlI45o8/DU.6",
+			hash:     "$2a$04$R1lJ2gkNaoPGdafE.H.16.1MKHPvmKwryeulRe225LKProWYwt9Oi",
 			password: strings.Repeat("0123456789", 26)[:255],
 			salt:     []byte("R1lJ2gkNaoPGdafE.H.16."),
 			cost:     4,
 			opts:     &CompatibilityOptions{Prefix: Prefix2a},
 		},
 		{
-			hash:     "$2a$04$R1lJ2gkNaoPGdafE.H.16.nVyh2niHsGJhayOHLMiXlI45o8/DU.6",
+			hash:     "$2a$04$R1lJ2gkNaoPGdafE.H.16.1MKHPvmKwryeulRe225LKProWYwt9Oi",
 			password: strings.Repeat("0123456789", 26)[:256],
 			salt:     []byte("R1lJ2gkNaoPGdafE.H.16."),
 			cost:     4,
 			opts:     &CompatibilityOptions{Prefix: Prefix2a},
 		},
 		{
-			hash:     "$2a$04$R1lJ2gkNaoPGdafE.H.16.nVyh2niHsGJhayOHLMiXlI45o8/DU.6",
+			hash:     "$2a$04$R1lJ2gkNaoPGdafE.H.16.1MKHPvmKwryeulRe225LKProWYwt9Oi",
 			password: strings.Repeat("0123456789", 26)[:257],
 			salt:     []byte("R1lJ2gkNaoPGdafE.H.16."),
 			cost:     4,
@@ -123,14 +124,14 @@ func TestParse(t *testing.T) {
 			opts:     &CompatibilityOptions{Prefix: Prefix2b},
 		},
 		{
-			hash:     "$2a$10$aaaaaaaaaaaaaaaaaaaaa.i7xIT/FobtzNkJzuI.imEyRZ5FbZHBe",
+			hash:     "$2a$10$aaaaaaaaaaaaaaaaaaaaa.1Bx7.YgIFrRP5EQeMrjVPZ9VfOJzLvu",
 			password: strings.Repeat("p", 254),
 			salt:     []byte("aaaaaaaaaaaaaaaaaaaaa."),
 			cost:     10,
 			opts:     &CompatibilityOptions{Prefix: Prefix2a},
 		},
 		{
-			hash:     "$2$10$aaaaaaaaaaaaaaaaaaaaa.i7xIT/FobtzNkJzuI.imEyRZ5FbZHBe",
+			hash:     "$2$10$aaaaaaaaaaaaaaaaaaaaa.1Bx7.YgIFrRP5EQeMrjVPZ9VfOJzLvu",
 			password: strings.Repeat("p", 254),
 			salt:     []byte("aaaaaaaaaaaaaaaaaaaaa."),
 			cost:     10,
@@ -156,6 +157,19 @@ func TestParse(t *testing.T) {
 				t.Errorf("Params() = _, _, %v, _; want %v", opts, test.opts)
 			}
 		})
+	}
+}
+
+func TestKeyKeepsPassword(t *testing.T) {
+	password := bytes.Repeat([]byte{'p'}, 100)
+	expected := bytes.Clone(password)
+	for _, n := range []int{8, 72, 100} {
+		if _, err := Key(password[:n], []byte("aaaaaaaaaaaaaaaaaaaaa."), MinCost, nil); err != nil {
+			t.Fatalf("Key() = _, %v; want nil", err)
+		}
+		if !bytes.Equal(password, expected) {
+			t.Fatalf("Password after Key() of %d bytes = %q; want %q", n, password, expected)
+		}
 	}
 }
 
@@ -237,6 +251,39 @@ func TestParseShouldFail(t *testing.T) {
 			}
 			if _, _, _, err := Params(test.hash); !testutil.IsEqualError(err, test.err) {
 				t.Errorf("Params() = _, _, _, %v; want %v", err, test.err)
+			}
+		})
+	}
+}
+
+func TestCheckShouldFail(t *testing.T) {
+	tests := []struct {
+		name, hash, password string
+		expectedErr          error
+	}{
+		{
+			name:        "cost below minimum",
+			hash:        "$2b$03$UVjcf7m8L91VOpIRwEprguF4o9Inqj7aNhqvSzUElX4GWGyIkYLuG",
+			password:    "password",
+			expectedErr: InvalidCostError(MinCost - 1),
+		},
+		{
+			name:        "cost above maximum",
+			hash:        "$2b$32$UVjcf7m8L91VOpIRwEprguF4o9Inqj7aNhqvSzUElX4GWGyIkYLuG",
+			password:    "password",
+			expectedErr: InvalidCostError(MaxCost + 1),
+		},
+		{
+			name:        "wrong password",
+			hash:        "$2b$05$6bNw2HLQYeqHYyBfLMsv/OUcZd0LKP39b87nBw3.S2tVZSqiQX6eu",
+			password:    "password",
+			expectedErr: crypt.ErrPasswordMismatch,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := Check(tt.hash, tt.password); !testutil.IsEqualError(err, tt.expectedErr) {
+				t.Errorf("Check() = %v; want %v", err, tt.expectedErr)
 			}
 		})
 	}

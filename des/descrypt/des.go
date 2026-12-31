@@ -1,4 +1,4 @@
-// Derived from Passlib which is licensed as follows:
+// Derived from Passlib 1.7.4 which is licensed as follows:
 //
 // Passlib
 // Copyright (c) 2008-2020 Assurance Technologies, LLC.
@@ -40,10 +40,10 @@ import (
 
 // permute816 returns the permutation of the given 64-bit code with
 // the specified 8x16 permutation table.
-func permute816(c uint64, p [8][16]uint64) uint64 {
+func permute816(c uint64, p *[8][16]uint64) uint64 {
 	var v uint64
-	for _, r := range p {
-		v |= r[c&0x0F]
+	for i := range p {
+		v |= p[i][c&0x0F]
 		c >>= 4
 	}
 	return v
@@ -51,10 +51,10 @@ func permute816(c uint64, p [8][16]uint64) uint64 {
 
 // permute1616 returns the permutation of the given 64-bit code with
 // the specified 16x16 permutation table.
-func permute1616(c uint64, p [16][16]uint64) uint64 {
+func permute1616(c uint64, p *[16][16]uint64) uint64 {
 	var v uint64
-	for _, r := range p {
-		v |= r[c&0x0F]
+	for i := range p {
+		v |= p[i][c&0x0F]
 		c >>= 4
 	}
 	return v
@@ -72,10 +72,10 @@ func Encrypt(key, input uint64, salt uint32, rounds uint32) uint64 {
 	var l, r uint64
 	if input != 0 {
 		l = ((input >> 31) & 0xAAAAAAAA) | (input & 0x55555555)
-		l = permute816(l, ie3264)
+		l = permute816(l, &ie3264)
 
 		r = ((input >> 32) & 0xAAAAAAAA) | ((input >> 1) & 0x55555555)
-		r = permute816(r, ie3264)
+		r = permute816(r, &ie3264)
 	}
 	// Main DES loop - run for specified number of rounds
 	for ; rounds > 0; rounds-- {
@@ -103,7 +103,7 @@ func Encrypt(key, input uint64, salt uint32, rounds uint32) uint64 {
 		((l << 33) & 0xF0F0F0F000000000) |
 		((r >> 35) & 0x000000000F0F0F0F) |
 		((r << 1) & 0x00000000F0F0F0F0)
-	return permute1616(c, cf6464)
+	return permute1616(c, &cf6464)
 }
 
 // Mask used to setup key schedule.
@@ -115,10 +115,10 @@ var ksMask uint64 = 0xFCFCFCFCFFFFFFFF
 func keySchedules(ksOdd uint64) [8][2]uint64 {
 	var b [8][2]uint64
 	var ksEven uint64
-	for i, p := range pcxRot {
-		pEven, pOdd := p[0], p[1]
-		ksEven = permute1616(ksOdd, pEven)
-		ksOdd = permute1616(ksEven, pOdd)
+	for i := range pcxRot {
+		p := &pcxRot[i]
+		ksEven = permute1616(ksOdd, &p[0])
+		ksOdd = permute1616(ksEven, &p[1])
 		b[i][0] = ksEven & ksMask
 		b[i][1] = ksOdd & ksMask
 	}
@@ -139,7 +139,7 @@ func Key(password []byte) uint64 {
 // consisting of the hash alphabet.
 func EncodeInt(val uint32) []byte {
 	var b [4]byte
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		b[i] = hashutil.HashEncoding.Encode(byte((val >> uint(i*6)) & 0x3F))
 	}
 	return b[:]

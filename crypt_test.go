@@ -7,9 +7,12 @@ import (
 )
 
 func TestCheckNotMatchingHash(t *testing.T) {
-	err := Check("foo", "bar")
-	if expected := ErrHash; !testutil.IsEqualError(err, expected) {
-		t.Errorf("Check() = _, %v; want %v", err, expected)
+	for _, hash := range []string{"foo", "$foo", "$$foo", "$bar$foo"} {
+		t.Run(hash, func(t *testing.T) {
+			if err := Check(hash, "bar"); !testutil.IsEqualError(err, ErrHash) {
+				t.Errorf("Check() = %v; want %v", err, ErrHash)
+			}
+		})
 	}
 }
 

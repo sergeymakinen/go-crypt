@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/sergeymakinen/go-crypt"
 	crypthash "github.com/sergeymakinen/go-crypt/hash"
 	"github.com/sergeymakinen/go-crypt/internal/testutil"
 )
@@ -54,6 +55,17 @@ func TestCheckShouldFail(t *testing.T) {
 			},
 		},
 		{
+			hash: "$3$junk$8846f7eaee8fb117ad06bdd830b7586c",
+			err: &crypthash.UnmarshalTypeError{
+				Value:  "value",
+				Type:   testutil.FieldType(scheme{}, "Empty"),
+				Offset: 7,
+				Struct: "*nthash.scheme",
+				Field:  "Empty",
+				Msg:    "length mismatch",
+			},
+		},
+		{
 			hash: "$3$$8846f7eaee8fb117ad06bdd830b7586c@",
 			err: &crypthash.UnmarshalTypeError{
 				Value:  "value",
@@ -63,6 +75,10 @@ func TestCheckShouldFail(t *testing.T) {
 				Field:  "Sum",
 				Msg:    "length mismatch",
 			},
+		},
+		{
+			hash: "$3$$8846f7eaee8fb117ad06bdd830b7586d",
+			err:  crypt.ErrPasswordMismatch,
 		},
 	}
 	for _, test := range tests {

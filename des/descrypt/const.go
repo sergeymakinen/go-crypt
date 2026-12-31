@@ -1,4 +1,4 @@
-// Derived from Passlib which is licensed as follows:
+// Derived from Passlib 1.7.4 which is licensed as follows:
 //
 // Passlib
 // Copyright (c) 2008-2020 Assurance Technologies, LLC.

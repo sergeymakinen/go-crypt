@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/sergeymakinen/go-crypt"
 	crypthash "github.com/sergeymakinen/go-crypt/hash"
 	"github.com/sergeymakinen/go-crypt/internal/testutil"
 )
@@ -91,6 +92,33 @@ func TestParseShouldFail(t *testing.T) {
 			}
 			if _, err := Salt(test.hash); !testutil.IsEqualError(err, test.err) {
 				t.Errorf("Salt() = _, %q; want %q", err, test.err)
+			}
+		})
+	}
+}
+
+func TestCheckShouldFail(t *testing.T) {
+	tests := []struct {
+		name, hash, password string
+		expectedErr          error
+	}{
+		{
+			name:        "long salt",
+			hash:        "$1$ip0xp41O9$7DHwMihQRmDjn2tiJ17mw.",
+			password:    "password",
+			expectedErr: InvalidSaltLengthError(MaxSaltLength + 1),
+		},
+		{
+			name:        "wrong password",
+			hash:        "$1$ip0xp41O$7DHwMihQRmDjn2tiJ17mw.",
+			password:    "password1",
+			expectedErr: crypt.ErrPasswordMismatch,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := Check(tt.hash, tt.password); !testutil.IsEqualError(err, tt.expectedErr) {
+				t.Errorf("Check() = %v; want %v", err, tt.expectedErr)
 			}
 		})
 	}

@@ -5,6 +5,7 @@ import (
 	"crypto/md5"
 	"crypto/subtle"
 	"strconv"
+	"strings"
 
 	"github.com/sergeymakinen/go-crypt"
 	crypthash "github.com/sergeymakinen/go-crypt/hash"
@@ -69,6 +70,7 @@ func (e UnsupportedPrefixError) Error() string {
 type CompatibilityOptions struct {
 	Prefix               string
 	DisableSaltSeparator bool
+	OmitZeroRounds       bool // leave out the rounds parameter if the round count is zero, like Solaris does
 }
 
 type hashPrefix string
@@ -85,7 +87,7 @@ func (h *hashPrefix) UnmarshalText(text []byte) error {
 
 type saltScheme struct {
 	HashPrefix hashPrefix
-	Rounds     uint32  `hash:"param:rounds"`
+	Rounds     *uint32 `hash:"param:rounds,omitempty"`
 	Salt       []byte  `hash:"omitempty"`
 	Separator  *string `hash:"length:0,omitempty"`
 }
@@ -142,9 +144,6 @@ var separator = ""
 //
 // The opts parameter is optional. If nil, default options are used.
 func Key(password, salt []byte, rounds uint32, opts *CompatibilityOptions) ([]byte, error) {
-	if n := len(password); n > MaxPasswordLength {
-		return nil, InvalidPasswordLengthError(n)
-	}
 	if n := len(salt); n > MaxSaltLength {
 		return nil, InvalidSaltLengthError(n)
 	}
@@ -169,18 +168,32 @@ func Key(password, salt []byte, rounds uint32, opts *CompatibilityOptions) ([]by
 	}
 	saltScheme := saltScheme{
 		HashPrefix: hashPrefix(opts.Prefix),
-		Rounds:     rounds,
+		Rounds:     &rounds,
 		Salt:       salt,
 		Separator:  &separator,
+	}
+	if rounds == 0 && opts.OmitZeroRounds {
+		saltScheme.Rounds = nil
 	}
 	if opts.DisableSaltSeparator {
 		saltScheme.Separator = nil
 	}
-	saltString, _ := crypthash.Marshal(saltScheme)
+	config, _ := crypthash.Marshal(saltScheme)
+	return key(password, config, rounds)
+}
+
+// key derives a key from the config, which is the hash string up to the last $.
+func key(password []byte, config string, rounds uint32) ([]byte, error) {
+	if n := len(password); n > MaxPasswordLength {
+		return nil, InvalidPasswordLengthError(n)
+	}
+	if rounds > MaxRounds {
+		return nil, InvalidRoundsError(rounds)
+	}
 	rounds += BasicRounds
 	h := md5.New()
 	h.Write(password)
-	h.Write([]byte(saltString))
+	h.Write([]byte(config))
 	digest := h.Sum(nil)
 	bit := func(off uint32) uint32 {
 		off %= 128
@@ -193,14 +206,14 @@ func Key(password, salt []byte, rounds uint32, opts *CompatibilityOptions) ([]by
 	for i := uint32(0); i < rounds; i++ {
 		h.Reset()
 		h.Write(digest)
-		for j := 0; j < md5.Size; j++ {
+		for j := range md5.Size {
 			off := (j + 3) % 16
 			ind4 := (digest[j] >> (digest[off] % 5)) & 0x0F
 			sh7 := (digest[off] >> (digest[j] % 8)) & 0x01
 			ind7[j] = (digest[ind4] >> sh7) & 0x7F
 		}
 		var indA, indB uint32
-		for j := uint(0); j < 8; j++ {
+		for j := range uint(8) {
 			indA |= bit(uint32(ind7[j])) << j
 			indB |= bit(uint32(ind7[j+8])) << j
 		}
@@ -225,18 +238,18 @@ type scheme struct {
 // NewHash returns the crypt(3) Sun MD5 hash of the password with the given rounds.
 func NewHash(password string, rounds uint32) (string, error) {
 	scheme := scheme{saltScheme: saltScheme{
-		Rounds: rounds,
-		Salt:   hashutil.HashEncoding.Rand(DefaultSaltLength),
+		Salt:      hashutil.HashEncoding.Rand(DefaultSaltLength),
+		Separator: &separator,
 	}}
 	if rounds == 0 {
 		scheme.HashPrefix = PrefixZeroRounds
 	} else {
 		scheme.HashPrefix = PrefixNonZeroRounds
-		scheme.Separator = &separator
+		scheme.Rounds = &rounds
 	}
-	key, err := Key([]byte(password), scheme.Salt, scheme.Rounds, &CompatibilityOptions{
-		Prefix:               string(scheme.HashPrefix),
-		DisableSaltSeparator: scheme.Separator == nil,
+	key, err := Key([]byte(password), scheme.Salt, rounds, &CompatibilityOptions{
+		Prefix:         string(scheme.HashPrefix),
+		OmitZeroRounds: true,
 	})
 	if err != nil {
 		return "", err
@@ -252,9 +265,13 @@ func Params(hash string) (salt []byte, rounds uint32, opts *CompatibilityOptions
 	if err = crypthash.Unmarshal(hash, &scheme); err != nil {
 		return
 	}
-	return scheme.Salt, scheme.Rounds, &CompatibilityOptions{
+	if scheme.Rounds != nil {
+		rounds = *scheme.Rounds
+	}
+	return scheme.Salt, rounds, &CompatibilityOptions{
 		Prefix:               string(scheme.HashPrefix),
 		DisableSaltSeparator: scheme.Separator == nil,
+		OmitZeroRounds:       scheme.Rounds == nil,
 	}, nil
 }
 
@@ -265,10 +282,15 @@ func Check(hash, password string) error {
 	if err := crypthash.Unmarshal(hash, &scheme); err != nil {
 		return err
 	}
-	key, err := Key([]byte(password), scheme.Salt, scheme.Rounds, &CompatibilityOptions{
-		Prefix:               string(scheme.HashPrefix),
-		DisableSaltSeparator: scheme.Separator == nil,
-	})
+	if n := len(scheme.Salt); n > MaxSaltLength {
+		return InvalidSaltLengthError(n)
+	}
+	var rounds uint32
+	if scheme.Rounds != nil {
+		rounds = *scheme.Rounds
+	}
+	// Solaris digests this part verbatim, so it can't be rebuilt from parsed fields.
+	key, err := key([]byte(password), hash[:strings.LastIndexByte(hash, '$')], rounds)
 	if err != nil {
 		return err
 	}

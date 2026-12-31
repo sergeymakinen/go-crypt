@@ -6,21 +6,48 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/sergeymakinen/go-crypt"
 	crypthash "github.com/sergeymakinen/go-crypt/hash"
 	"github.com/sergeymakinen/go-crypt/internal/testutil"
 )
 
 func TestParse(t *testing.T) {
-	hash := "aajfMKNH1hTm2"
-	if err := Check(hash, "password"); err != nil {
-		t.Errorf("Check() = %v; want nil", err)
+	tests := []struct {
+		hash     string
+		password string
+		salt     []byte
+		err      error
+	}{
+		{
+			hash:     "aajfMKNH1hTm2",
+			password: "password",
+			salt:     []byte("aa"),
+		},
+		{
+			hash:     "aajfMKNH1hTm2",
+			password: "password123",
+			salt:     []byte("aa"),
+		},
+		{
+			hash:     "aajfMKNH1hTm2",
+			password: "passwor123",
+			salt:     []byte("aa"),
+			err:      crypt.ErrPasswordMismatch,
+		},
 	}
-	salt, err := Salt(hash)
-	if err != nil {
-		t.Fatalf("Salt() = _, %v; want nil", err)
-	}
-	if expected := []byte("aa"); !bytes.Equal(salt, expected) {
-		t.Errorf("Salt() = %v, _; want %v", salt, expected)
+	for _, test := range tests {
+		t.Run(fmt.Sprintf("hash=%s;password=%s", test.hash, test.password), func(t *testing.T) {
+			if err := Check(test.hash, test.password); !testutil.IsEqualError(err, test.err) {
+				t.Errorf("Check() = %v; want %v", err, test.err)
+			}
+			salt, err := Salt(test.hash)
+			if err != nil {
+				t.Fatalf("Salt() = _, %v; want nil", err)
+			}
+			if !bytes.Equal(salt, test.salt) {
+				t.Errorf("Salt() = %v, _; want %v", salt, test.salt)
+			}
+		})
 	}
 }
 
@@ -154,7 +181,7 @@ func TestKeyShouldFail(t *testing.T) {
 }
 
 func TestNewHash(t *testing.T) {
-	hash := NewHash("password")
+	hash := NewHash("password123")
 	if err := Check(hash, "password"); err != nil {
 		t.Errorf("Check() = %v; want nil", err)
 	}

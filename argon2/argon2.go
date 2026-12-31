@@ -99,13 +99,20 @@ type CompatibilityOptions struct {
 	Version int
 }
 
-const keyLen = 32
+const (
+	minKeyLen     = 4
+	defaultKeyLen = 32
+)
 
 // Key returns an Argon2 key derived from the password, salt, memory and time costs,
 // threads and compatibility options.
 //
 // The opts parameter is optional. If nil, default options are used.
 func Key(password, salt []byte, memory, time uint32, threads uint8, opts *CompatibilityOptions) ([]byte, error) {
+	return key(password, salt, memory, time, threads, defaultKeyLen, opts)
+}
+
+func key(password, salt []byte, memory, time uint32, threads uint8, keyLen uint32, opts *CompatibilityOptions) ([]byte, error) {
 	if opts == nil {
 		opts = &CompatibilityOptions{
 			Prefix:  Prefix2id,
@@ -138,8 +145,10 @@ func Key(password, salt []byte, memory, time uint32, threads uint8, opts *Compat
 	if i := hashutil.Base64Encoding.IndexAnyInvalid(salt); i >= 0 {
 		return nil, InvalidSaltError(salt[i])
 	}
-	decSalt := make([]byte, base64.RawStdEncoding.DecodedLen(len(salt)))
-	base64.RawStdEncoding.Decode(decSalt, salt)
+	decSalt, err := base64.RawStdEncoding.AppendDecode(nil, salt)
+	if err != nil {
+		return nil, InvalidSaltLengthError(len(salt))
+	}
 	if memory < MinMemory {
 		return nil, InvalidMemoryError(memory)
 	}
@@ -223,7 +232,11 @@ func Check(hash, password string) error {
 	if scheme.Version == 0 {
 		scheme.Version = Version10
 	}
-	key, err := Key([]byte(password), scheme.Salt, scheme.Memory, scheme.Time, scheme.Threads, &CompatibilityOptions{
+	keyLen := base64.RawStdEncoding.DecodedLen(len(scheme.Sum))
+	if keyLen < minKeyLen {
+		return crypt.ErrPasswordMismatch
+	}
+	key, err := key([]byte(password), scheme.Salt, scheme.Memory, scheme.Time, scheme.Threads, uint32(keyLen), &CompatibilityOptions{
 		Prefix:  string(scheme.HashPrefix),
 		Version: int(scheme.Version),
 	})

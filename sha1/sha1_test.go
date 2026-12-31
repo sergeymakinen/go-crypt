@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/sergeymakinen/go-crypt"
 	crypthash "github.com/sergeymakinen/go-crypt/hash"
 	"github.com/sergeymakinen/go-crypt/internal/testutil"
 )
@@ -124,6 +125,39 @@ func TestParseShouldFail(t *testing.T) {
 			}
 			if _, _, err := Params(test.hash); !testutil.IsEqualError(err, test.err) {
 				t.Errorf("Params() = _, _, %v; want %v", err, test.err)
+			}
+		})
+	}
+}
+
+func TestCheckShouldFail(t *testing.T) {
+	tests := []struct {
+		name, hash, password string
+		expectedErr          error
+	}{
+		{
+			name:        "long salt",
+			hash:        "$sha1$1$aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa$YS/Lw0PKCThSEBBYqP37zXySQ3cC",
+			password:    "password",
+			expectedErr: InvalidSaltLengthError(MaxSaltLength + 1),
+		},
+		{
+			name:        "rounds below minimum",
+			hash:        "$sha1$0$mHh0IIOQ$YS/Lw0PKCThSEBBYqP37zXySQ3cC",
+			password:    "password",
+			expectedErr: InvalidRoundsError(MinRounds - 1),
+		},
+		{
+			name:        "wrong password",
+			hash:        "$sha1$48000$mHh0IIOQ$YS/Lw0PKCThSEBBYqP37zXySQ3cC",
+			password:    "password1",
+			expectedErr: crypt.ErrPasswordMismatch,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := Check(tt.hash, tt.password); !testutil.IsEqualError(err, tt.expectedErr) {
+				t.Errorf("Check() = %v; want %v", err, tt.expectedErr)
 			}
 		})
 	}

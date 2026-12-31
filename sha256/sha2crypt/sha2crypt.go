@@ -32,7 +32,7 @@ func Encrypt(h crypto.Hash, password, salt []byte, rounds uint32, permutation []
 	}
 	da := ha.Sum(nil)
 	hp := newHash(h)
-	for i := 0; i < len(password); i++ {
+	for range password {
 		hp.Write(password)
 	}
 	dp := hp.Sum(nil)
@@ -43,8 +43,9 @@ func Encrypt(h crypto.Hash, password, salt []byte, rounds uint32, permutation []
 	}
 	ds := hds.Sum(nil)
 	s := duplicate(h, ds, len(salt))
-	for i := uint32(0); i < rounds; i++ {
-		hc := newHash(h)
+	hc := newHash(h)
+	for i := range rounds {
+		hc.Reset()
 		if (i & 1) != 0 {
 			hc.Write(p[:len(password)])
 		} else {
@@ -69,7 +70,7 @@ func Encrypt(h crypto.Hash, password, salt []byte, rounds uint32, permutation []
 		} else {
 			hc.Write(p)
 		}
-		dp = hc.Sum(nil)
+		dp = hc.Sum(dp[:0])
 	}
 	return cryptoutil.Permute(dp, permutation), nil
 }
@@ -89,7 +90,7 @@ func sum(h crypto.Hash, bytes ...[]byte) []byte {
 func duplicate(h crypto.Hash, b []byte, n int) []byte {
 	r := make([]byte, 0, n)
 	var i int
-	for i = n; i >= h.Size(); i = -  h.Size() {
+	for i = n; i >= h.Size(); i -= h.Size() {
 		r = append(r, b[:h.Size()]...)
 	}
 	r = append(r, b[:i]...)

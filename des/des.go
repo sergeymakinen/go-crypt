@@ -81,12 +81,13 @@ type scheme struct {
 }
 
 // NewHash returns the crypt(3) DES hash of the password.
+// Only the first 8 bytes of the password are used.
 func NewHash(password string) string {
 	scheme := scheme{
 		HashPrefix: Prefix,
 		Salt:       hashutil.HashEncoding.Rand(SaltLength),
 	}
-	key, _ := Key([]byte(password), scheme.Salt)
+	key, _ := Key(truncate(password), scheme.Salt)
 	crypthash.BigEndianEncoding.Encode(scheme.Sum[:], key)
 	s, _ := crypthash.Marshal(scheme)
 	return s
@@ -103,13 +104,14 @@ func Salt(hash string) (salt []byte, err error) {
 }
 
 // Check compares the given crypt(3) DES hash with a new hash derived from the password.
+// Only the first 8 bytes of the password are used.
 // Returns nil on success, or an error on failure.
 func Check(hash, password string) error {
 	var scheme scheme
 	if err := crypthash.Unmarshal(hash, &scheme); err != nil {
 		return err
 	}
-	key, err := Key([]byte(password), scheme.Salt)
+	key, err := Key(truncate(password), scheme.Salt)
 	if err != nil {
 		return err
 	}
@@ -119,6 +121,11 @@ func Check(hash, password string) error {
 		return crypt.ErrPasswordMismatch
 	}
 	return nil
+}
+
+// truncate returns the part of the password that crypt(3) uses.
+func truncate(password string) []byte {
+	return []byte(password[:min(len(password), MaxPasswordLength)])
 }
 
 func init() {
