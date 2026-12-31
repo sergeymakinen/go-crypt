@@ -11,7 +11,7 @@ import (
 
 	"github.com/sergeymakinen/go-crypt"
 	crypthash "github.com/sergeymakinen/go-crypt/hash"
-	"golang.org/x/crypto/md4"
+	"golang.org/x/crypto/md4" //nolint:staticcheck // deprecated, but NT Hash is based on it
 )
 
 const MaxPasswordLength = 256
