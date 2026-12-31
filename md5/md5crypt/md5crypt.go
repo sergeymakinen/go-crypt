@@ -35,7 +35,7 @@ func Encrypt(password, salt, prefix []byte) []byte {
 		}
 	}
 	d = h.Sum(nil)
-	for i := 0; i < 1000; i++ {
+	for i := range 1000 {
 		h1 := newHash()
 		if i&1 != 0 {
 			h1.Write(password)

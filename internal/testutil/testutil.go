@@ -5,7 +5,7 @@ import (
 	"strconv"
 )
 
-func FieldType(v interface{}, name string) reflect.Type {
+func FieldType(v any, name string) reflect.Type {
 	sf, ok := indirectType(reflect.TypeOf(v)).FieldByName(name)
 	if !ok {
 		panic("no struct field " + strconv.Quote(name))
@@ -26,7 +26,7 @@ func IsEqualError(x, y error) bool {
 func indirectType(typ reflect.Type) reflect.Type {
 	for {
 		switch typ.Kind() {
-		case reflect.Ptr:
+		case reflect.Pointer:
 			typ = typ.Elem()
 		default:
 			return typ

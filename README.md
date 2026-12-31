@@ -2,14 +2,13 @@
 
 [![Test](https://github.com/sergeymakinen/go-crypt/actions/workflows/test.yml/badge.svg)](https://github.com/sergeymakinen/go-crypt/actions/workflows/test.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/sergeymakinen/go-crypt.svg)](https://pkg.go.dev/github.com/sergeymakinen/go-crypt)
-[![Go Report Card](https://goreportcard.com/badge/github.com/sergeymakinen/go-crypt)](https://goreportcard.com/report/github.com/sergeymakinen/go-crypt)
-[![codecov](https://codecov.io/gh/sergeymakinen/go-crypt/branch/main/graph/badge.svg)](https://codecov.io/gh/sergeymakinen/go-crypt)
+[![codecov](https://codecov.io/gh/sergeymakinen/go-crypt/graph/badge.svg)](https://codecov.io/gh/sergeymakinen/go-crypt)
 
 Package crypt implements a basic interface to validate [crypt(3)](https://en.wikipedia.org/wiki/Crypt_(C)#Key_derivation_functions_supported_by_crypt) hashes.
 
 Validation of any particular hash requires the prior registration of a check function.
 Registration is typically automatic as a side effect of initializing that
-hash's package so that, to validate an Argon2 has, it suffices to have
+hash's package so that, to validate an Argon2 hash, it suffices to have
 
 ```go
 import _ "github.com/sergeymakinen/go-crypt/argon2"
@@ -159,10 +158,10 @@ It's also possible to implement a custom hash marshaling/unmarshaling via the <a
 **Example**:
 
 ```go
-var scheme = struct {
+var scheme struct {
     HashPrefix string
     Cost       string `hash:"length:2"`
-    Salt       []byte   `hash:"length:22,inline"`
+    Salt       []byte `hash:"length:22,inline"`
     Sum        [31]byte
 }
 hash.Unmarshal("$2b$10$UVjcf7m8L91VOpIRwEprguF4o9Inqj7aNhqvSzUElX4GWGyIkYLuG", &scheme)

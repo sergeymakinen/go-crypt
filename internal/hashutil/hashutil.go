@@ -18,7 +18,7 @@ type Encoding struct {
 // random characters from the e alphabet.
 func (enc Encoding) Rand(n int) []byte {
 	buf := make([]byte, n)
-	for i := 0; i < len(buf); i++ {
+	for i := range buf {
 		n, err := rand.Int(rand.Reader, enc.encMax)
 		if err != nil {
 			panic(err)
@@ -47,7 +47,7 @@ func (enc Encoding) Decode(c byte) byte {
 // not from the e alphabet.
 // It returns -1 if there is no invalid byte in b.
 func (enc Encoding) IndexAnyInvalid(b []byte) int {
-	for i := 0; i < len(b); i++ {
+	for i := range b {
 		if enc.decodeMap[b[i]] == 0xFF {
 			return i
 		}
@@ -61,7 +61,7 @@ func NewEncoding(encoder string) *Encoding {
 		encoder: encoder,
 		encMax:  big.NewInt(int64(len(encoder))),
 	}
-	for i := 0; i < len(e.decodeMap); i++ {
+	for i := range e.decodeMap {
 		e.decodeMap[i] = 0xFF
 	}
 	for i := 0; i < len(encoder); i++ {

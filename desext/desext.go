@@ -67,13 +67,6 @@ func key(password []byte) uint64 {
 	return keyValue
 }
 
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
 const Prefix = "_"
 
 // UnsupportedPrefixError values describe errors resulting from an unsupported prefix string.

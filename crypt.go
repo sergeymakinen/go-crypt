@@ -2,8 +2,10 @@
 //
 // Validation of any particular hash requires the prior registration of a check function.
 // Registration is typically automatic as a side effect of initializing that
-// hash's package so that, to validate an Argon2 has, it suffices to have
-// 	import _ "github.com/sergeymakinen/go-crypt/argon2"
+// hash's package so that, to validate an Argon2 hash, it suffices to have
+//
+//	import _ "github.com/sergeymakinen/go-crypt/argon2"
+//
 // in a program's main package. The _ means to import a package purely for its
 // initialization side effects.
 package crypt

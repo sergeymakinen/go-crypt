@@ -16,25 +16,17 @@ func TestCheckNotMatchingHash(t *testing.T) {
 	}
 }
 
-func TestCheckNotMatchingPassword(t *testing.T) {
-	RegisterHash("$foo$", func(hash, password string) error {
-		return ErrPasswordMismatch
-	})
-	err := Check("$foo$", "bar")
-	if expected := ErrPasswordMismatch; !testutil.IsEqualError(err, expected) {
-		t.Errorf("Check() = _, %v; want %v", err, expected)
-	}
-}
-
 func TestCheckOverride(t *testing.T) {
 	RegisterHash("$foo$", func(hash, password string) error {
 		return ErrPasswordMismatch
 	})
+	if err := Check("$foo$", "bar"); !testutil.IsEqualError(err, ErrPasswordMismatch) {
+		t.Errorf("Check() = %v; want %v", err, ErrPasswordMismatch)
+	}
 	RegisterHash("$foo$", func(hash, password string) error {
 		return nil
 	})
-	err := Check("$foo$", "bar")
-	if err != nil {
-		t.Errorf("Check() = _, %v; want nil", err)
+	if err := Check("$foo$", "bar"); err != nil {
+		t.Errorf("Check() = %v; want nil", err)
 	}
 }
