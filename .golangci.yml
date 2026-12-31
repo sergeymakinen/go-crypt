@@ -7,3 +7,7 @@ linters:
       - path: _test\.go$
         linters:
           - errcheck
+      - path: ^argon2/argon2crypto/blamka_generic\.go$
+        linters:
+          - unused
+        text: func processBlockGeneric is unused
